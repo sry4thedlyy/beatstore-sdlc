@@ -8,6 +8,7 @@ const publicProduct = `
   JOIN product_files cover ON cover.id=p.cover_file_id AND cover.purpose='cover' AND cover.visibility='public'
   JOIN product_files demo ON demo.id=p.demo_file_id AND demo.purpose='demo' AND demo.visibility='public'
   WHERE p.publication_status='published'
+    AND p.exclusive_sold_at IS NULL
     AND (SELECT count(*) FROM purchase_variants v WHERE v.product_id=p.id) = CASE p.type WHEN 'beat' THEN 4 ELSE 1 END
     AND NOT EXISTS (
       SELECT 1 FROM purchase_variants v WHERE v.product_id=p.id AND (

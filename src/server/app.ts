@@ -7,12 +7,14 @@ import { config } from './config.js';
 import { getProduct, getPublicFile, listProducts } from './catalog/repository.js';
 import { normalizeSearch } from './catalog/model.js';
 import { accountRoutes } from './accounts/routes.js';
+import { orderRoutes } from './orders/routes.js';
 
 export function createApp(pool: pg.Pool, storageRoot = path.join(config.dataDir, 'storage')) {
   const app = express();
   app.disable('x-powered-by');
   app.use(helmet());
   app.use('/api/account', accountRoutes(pool));
+  app.use('/api/orders', orderRoutes(pool));
   app.get('/api/health', async (_req, res) => {
     try {
       const result = await pool.query<{ version: string }>('SELECT version() AS version');

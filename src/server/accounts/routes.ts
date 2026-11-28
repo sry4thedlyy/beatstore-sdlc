@@ -3,17 +3,13 @@ import type pg from 'pg';
 import { minPasswordLength } from '../../shared/accounts.js';
 import { accountName, emailAddress, hashPassword, newPassword, passwordInput, verifyPassword } from './credentials.js';
 import { AccountStore, sessionMaxAge } from './store.js';
+import { sameOriginJson, sessionToken } from './request.js';
 
 const cookieName = 'beatstore_session';
 const cookieOptions = (req: express.Request) => ({
   httpOnly: true, sameSite: 'lax' as const, secure: req.secure || process.env.BEATSTORE_SECURE_COOKIES === '1',
   path: '/',
 });
-
-function sessionToken(req: express.Request) {
-  const match = /(?:^|;\s*)beatstore_session=([a-f0-9]{64})(?:;|$)/.exec(req.get('cookie') || '');
-  return match?.[1];
-}
 
 type AccountAction = (req: express.Request, res: express.Response) => Promise<void>;
 
@@ -50,21 +46,7 @@ export function accountRoutes(pool: pg.Pool) {
   const router = express.Router();
   const accounts = new AccountStore(pool);
   const limited = limitAttempts();
-  router.use((req, res, next) => {
-    res.set('Cache-Control', 'no-store');
-    // Requests from other origins cannot add this header without CORS approval.
-    // Reject simple form requests and requests explicitly reported as cross-origin.
-    const site = req.get('sec-fetch-site');
-    if (req.method === 'POST' && (req.get('x-beatstore-request') !== '1' || (site && site !== 'same-origin'))) {
-      res.status(403).json({ error: 'Запрос отклонён. Откройте Beatstore и повторите действие.' });
-      return;
-    }
-    if (req.method === 'POST' && !req.is('application/json')) {
-      res.status(415).json({ error: 'Ожидается запрос в формате JSON.' });
-      return;
-    }
-    next();
-  });
+  router.use(sameOriginJson);
   router.use(express.json({ limit: '8kb', strict: true }));
 
   router.post('/register', limited(async (req, res) => {

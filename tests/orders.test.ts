@@ -1,0 +1,120 @@
+import { after, before, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { mkdtemp, rm, mkdir } from 'node:fs/promises';
+import { once } from 'node:events';
+import type { Server } from 'node:http';
+import path from 'node:path';
+import { AccountStore } from '../src/server/accounts/store.js';
+import { hashPassword } from '../src/server/accounts/credentials.js';
+import { buyerOrders, OrderConflict, placeOrder, type OrderSelection } from '../src/server/orders/store.js';
+import { getProduct } from '../src/server/catalog/repository.js';
+import { createApp } from '../src/server/app.js';
+import { config } from '../src/server/config.js';
+import { seedCatalog } from '../src/server/demo/seed.js';
+import { isolatedDatabase } from './helpers/database.js';
+import type { VariantKind } from '../src/shared/catalog.js';
+
+let db: Awaited<ReturnType<typeof isolatedDatabase>>;
+let storage: string;
+let server: Server;
+let buyer: string;
+let other: string;
+const email = 'buyer@example.test';
+const password = 'Тестовый пароль Beatstore';
+
+before(async () => {
+  db = await isolatedDatabase();
+  await mkdir(config.dataDir, { recursive: true });
+  storage = await mkdtemp(path.join(config.dataDir, 'orders-test-'));
+  await seedCatalog(db.pool, storage);
+  const accounts = new AccountStore(db.pool);
+  const hash = await hashPassword(password);
+  buyer = (await accounts.create('Первый покупатель', email, hash, 'buyer'))!.id;
+  other = (await accounts.create('Другой покупатель', 'other@example.test', hash, 'buyer'))!.id;
+});
+
+after(async () => {
+  if (server) await new Promise<void>(resolve => server.close(() => resolve()));
+  if (db) await db.close();
+  if (storage) {
+    assert.equal(path.dirname(storage), config.dataDir);
+    assert(path.basename(storage).startsWith('orders-test-'));
+    await rm(storage, { recursive: true, force: true });
+  }
+});
+
+async function selection(slug: string, kind: VariantKind): Promise<OrderSelection> {
+  const product = await getProduct(db.pool, slug);
+  assert(product);
+  const variant = product.variants.find(item => item.kind === kind);
+  assert(variant);
+  return {
+    productId: product.id, kind, price: variant.price, termsVersion: variant.termsVersion,
+    templateVersion: variant.templateVersion, requestKey: randomUUID(),
+  };
+}
+
+test('one submitted key makes one immutable snapshot and rejects different or stale confirmation details', async () => {
+  const choice = await selection('night-drive', 'wav');
+  const [first, repeated] = await Promise.all([placeOrder(db.pool, buyer, choice), placeOrder(db.pool, buyer, choice)]);
+  assert.equal(first.id, repeated.id);
+  assert.equal(first.price, '2490.00');
+  assert.equal(first.status, 'pending');
+  await assert.rejects(placeOrder(db.pool, buyer, { ...choice, kind: 'mp3' }), OrderConflict);
+  await db.pool.query("UPDATE purchase_variants SET price=5000, terms='Updated' WHERE product_id=$1 AND kind='wav'", [choice.productId]);
+  await assert.rejects(placeOrder(db.pool, buyer, { ...choice, requestKey: randomUUID() }), OrderConflict);
+  const snapshot = await db.pool.query(`
+    SELECT o.product_title, o.price::text, o.buyer_name, o.terms, o.template_version, f.media_type
+    FROM orders o JOIN order_files ofl ON ofl.order_id=o.id JOIN product_files f ON f.id=ofl.file_id WHERE o.id=$1`,
+  [first.id]);
+  assert.equal(snapshot.rows[0].buyer_name, 'Первый покупатель');
+  assert.equal(snapshot.rows[0].price, '2490.00');
+  assert.equal(snapshot.rows[0].media_type, 'audio/wav');
+  assert.match(snapshot.rows[0].terms, /один WAV-файл/);
+  assert.equal(snapshot.rows[0].template_version, choice.templateVersion);
+  assert.equal((await buyerOrders(db.pool, other)).length, 0);
+});
+
+test('parallel leases are allowed and prevent a new exclusive order', async () => {
+  const mp3 = await selection('amber-hour', 'mp3');
+  const wav = await selection('amber-hour', 'wav');
+  const exclusive = await selection('amber-hour', 'exclusive');
+  const result = await Promise.all([placeOrder(db.pool, buyer, mp3), placeOrder(db.pool, other, wav)]);
+  assert.notEqual(result[0].id, result[1].id);
+  await assert.rejects(placeOrder(db.pool, buyer, exclusive), OrderConflict);
+});
+
+test('only one concurrent exclusive is admitted and it blocks ordinary orders until canceled', async () => {
+  const first = await selection('glacier', 'exclusive');
+  const second = { ...first, requestKey: randomUUID() };
+  const result = await Promise.allSettled([placeOrder(db.pool, buyer, first), placeOrder(db.pool, other, second)]);
+  const accepted = result.filter(item => item.status === 'fulfilled');
+  assert.equal(accepted.length, 1);
+  const wav = await selection('glacier', 'wav');
+  await assert.rejects(placeOrder(db.pool, buyer, wav), OrderConflict);
+  await db.pool.query("UPDATE orders SET status='canceled' WHERE id=$1", [accepted[0]!.value.id]);
+  assert.equal((await placeOrder(db.pool, buyer, wav)).status, 'pending');
+});
+
+test('HTTP requires a buyer session and lists only their own orders', async () => {
+  server = createApp(db.pool, storage).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  assert(address && typeof address !== 'string');
+  const url = `http://127.0.0.1:${address.port}`;
+  const headers = { 'Content-Type': 'application/json', 'X-Beatstore-Request': '1' };
+  assert.equal((await fetch(url + '/api/orders')).status, 401);
+  const login = await fetch(url + '/api/account/login', { method: 'POST', headers, body: JSON.stringify({ email, password }) });
+  assert.equal(login.status, 200);
+  const cookie = login.headers.get('set-cookie')!.split(';')[0]!;
+  const choice = await selection('neon-drums', 'drumkit');
+  const created = await fetch(url + '/api/orders', { method: 'POST', headers: { ...headers, cookie }, body: JSON.stringify(choice) });
+  assert.equal(created.status, 201);
+  const response = await fetch(url + '/api/orders', { headers: { cookie } });
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert(result.orders.some((order: { kind: string }) => order.kind === 'drumkit'));
+  assert(!JSON.stringify(result).includes('storage_key'));
+  assert.deepEqual(result.orders.map((order: { id: string }) => order.id), (await buyerOrders(db.pool, buyer)).map(order => order.id));
+});
