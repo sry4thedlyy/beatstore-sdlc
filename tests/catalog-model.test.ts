@@ -25,7 +25,7 @@ after(async () => { if (db) await db.close(); });
 test('migration applies to an empty PostgreSQL schema and is idempotent', async () => {
   assert.deepEqual(await migrate(db.pool), []);
   const result = await db.pool.query('SELECT name FROM schema_migrations ORDER BY name');
-  assert.deepEqual(result.rows.map(row => row.name), ['001_catalog.sql', '002_accounts.sql', '003_license_templates.sql', '004_orders.sql']);
+  assert.deepEqual(result.rows.map(row => row.name), ['001_catalog.sql', '002_accounts.sql', '003_license_templates.sql', '004_orders.sql', '005_payments.sql']);
 });
 test('money is stored exactly and returned as decimal text', async () => {
   const result = await db.pool.query('SELECT price::text AS price, currency FROM purchase_variants WHERE id=$1', [variantId]);

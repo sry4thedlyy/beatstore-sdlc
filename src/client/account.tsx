@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { maxPasswordLength, minPasswordLength, type Account } from '../shared/accounts';
 import { Icon } from './ui';
+import { OrderHistory } from './orders';
 import './account.css';
 
 interface SessionResponse { account: Account | null }
@@ -169,5 +170,6 @@ function Profile({ session }: { session: ReturnType<typeof useAccount> }) {
     {notice && <p className="account-feedback" role="status">{notice}</p>}
     {error && <p className="account-feedback error" role="alert">{error}</p>}
     <button className="account-signout" type="button" disabled={pending} onClick={() => void signOut()}>Выйти</button>
+    {session.account.role === 'buyer' && <OrderHistory />}
   </>;
 }

@@ -4,6 +4,7 @@ import type { VariantKind } from '../../shared/catalog.js';
 import { AccountStore } from '../accounts/store.js';
 import { requestAccount, sameOriginJson } from '../accounts/request.js';
 import { buyerOrders, OrderConflict, placeOrder, type OrderSelection } from './store.js';
+import { CheckoutError, type Checkout } from '../payments/checkout.js';
 
 export const uuidPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const kinds = new Set<string>(['mp3', 'wav', 'trackout', 'exclusive', 'drumkit']);
@@ -20,10 +21,11 @@ function orderSelection(input: unknown): OrderSelection | undefined {
   return { productId, requestKey, kind: kind as VariantKind, price, termsVersion, templateVersion };
 }
 
-export function orderRoutes(pool: pg.Pool) {
+export function orderRoutes(pool: pg.Pool, checkout: Checkout) {
   const router = express.Router();
   const accounts = new AccountStore(pool);
   router.use(sameOriginJson, express.json({ limit: '8kb' }));
+  router.get('/availability', (_req, res) => { res.json({ testPayment: checkout.enabled }); });
   router.use(async (req, res, next) => {
     const account = await requestAccount(accounts, req);
     if (!account) {
@@ -51,6 +53,21 @@ export function orderRoutes(pool: pg.Pool) {
     } catch (error) {
       if (!(error instanceof OrderConflict)) throw error;
       res.status(409).json({ error: error.message });
+    }
+  });
+  router.post('/:id/:action', async (req, res, next) => {
+    const { id, action } = req.params;
+    if (!uuidPattern.test(id) || (action !== 'payment' && action !== 'refresh')) {
+      next();
+      return;
+    }
+    try {
+      const account = res.locals.accountId;
+      const payment = action === 'payment' ? await checkout.begin(id, account) : await checkout.refresh(id, account);
+      res.json(payment);
+    } catch (error) {
+      if (!(error instanceof CheckoutError)) throw error;
+      res.status(error.status).json({ error: error.message });
     }
   });
   const invalidBody: express.ErrorRequestHandler = (error, _req, res, next) => {

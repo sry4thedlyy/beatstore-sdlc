@@ -8,13 +8,20 @@ import { getProduct, getPublicFile, listProducts } from './catalog/repository.js
 import { normalizeSearch } from './catalog/model.js';
 import { accountRoutes } from './accounts/routes.js';
 import { orderRoutes } from './orders/routes.js';
+import { Checkout } from './payments/checkout.js';
+import { notifications } from './payments/notifications.js';
 
-export function createApp(pool: pg.Pool, storageRoot = path.join(config.dataDir, 'storage')) {
+export function createApp(
+  pool: pg.Pool,
+  storageRoot = path.join(config.dataDir, 'storage'),
+  checkout = new Checkout(pool, undefined, new URL('http://127.0.0.1:3000')),
+) {
   const app = express();
   app.disable('x-powered-by');
   app.use(helmet());
   app.use('/api/account', accountRoutes(pool));
-  app.use('/api/orders', orderRoutes(pool));
+  app.use('/api/orders', orderRoutes(pool, checkout));
+  app.use('/api/payments/notifications', notifications(checkout, process.env.YOOKASSA_WEBHOOK_TOKEN));
   app.get('/api/health', async (_req, res) => {
     try {
       const result = await pool.query<{ version: string }>('SELECT version() AS version');
