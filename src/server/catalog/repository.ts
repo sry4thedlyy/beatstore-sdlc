@@ -1,5 +1,5 @@
 import type pg from 'pg';
-import type { Product, ProductType, VariantKind } from '../../shared/catalog.js';
+import type { Product, ProductType, Variant } from '../../shared/catalog.js';
 import { bundleLabels, variantLabels } from './model.js';
 
 // Read only complete, published products. Publication editing belongs to DEV-11.
@@ -22,11 +22,12 @@ const publicProduct = `
 
 const selectProduct = `SELECT p.id,p.slug,p.title,p.description,p.type,p.genre,p.bpm,
   p.musical_key AS "musicalKey", '/api/media/' || cover.id AS "coverUrl", '/api/media/' || demo.id AS "demoUrl",
-  (SELECT json_agg(json_build_object('kind',v.kind,'price',v.price::text,'currency',v.currency)
+  (SELECT json_agg(json_build_object('kind',v.kind,'price',v.price::text,'currency',v.currency,
+    'terms',v.terms,'termsVersion',v.terms_version,'templateVersion',v.template_version)
     ORDER BY CASE v.kind WHEN 'mp3' THEN 1 WHEN 'wav' THEN 2 WHEN 'trackout' THEN 3 WHEN 'exclusive' THEN 4 ELSE 5 END)
     FROM purchase_variants v WHERE v.product_id=p.id) AS variants`;
 
-type Row = Omit<Product, 'variants'> & { variants: { kind: VariantKind; price: string; currency: 'RUB' }[] };
+type Row = Omit<Product, 'variants'> & { variants: Omit<Variant, 'label' | 'bundle'>[] };
 function dto(row: Row): Product {
   return { ...row, variants: row.variants.map(v => ({ ...v, label: variantLabels[v.kind], bundle: bundleLabels[v.kind] })) };
 }
@@ -38,7 +39,7 @@ export async function listProducts(pool: pg.Pool, query: string, type?: ProductT
   return result.rows.map(dto);
 }
 
-export async function getProduct(pool: pg.Pool, slug: string) {
+export async function getProduct(pool: pg.Pool | pg.PoolClient, slug: string) {
   const result = await pool.query<Row>(`${selectProduct} ${publicProduct} AND p.slug=$1`, [slug]);
   return result.rows[0] ? dto(result.rows[0]) : undefined;
 }

@@ -6,6 +6,9 @@ export interface Variant {
   bundle: string;
   price: string;
   currency: 'RUB';
+  terms: string;
+  termsVersion: string;
+  templateVersion: string;
 }
 export interface Product {
   id: string;

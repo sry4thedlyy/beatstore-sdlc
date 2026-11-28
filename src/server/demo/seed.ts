@@ -72,8 +72,9 @@ export async function seedCatalog(pool: pg.Pool, storageRoot: string): Promise<v
       for (const [kind, fileId] of Object.entries(variantFiles)) {
         const variantId = stableId(`${product.slug}/${kind}`);
         await client.query(`INSERT INTO purchase_variants(id,product_id,product_type,kind,price,terms,terms_version,template_version)
-          VALUES($1,$2,$3,$4,$5,$6,'demo-v1',$7)`, [variantId, id, product.type as ProductType, kind, prices[kind as VariantKind],
-          'Учебный пример комплекта. Условия коммерческой лицензии будут подготовлены в DEV-18; оплата в этой версии не выполняется.', `${kind}-demo-v1`]);
+          SELECT $1,$2,$3,$4,$5,terms,terms_version,version
+          FROM license_templates WHERE kind=$4 AND version=$6`,
+        [variantId, id, product.type as ProductType, kind, prices[kind as VariantKind], `${kind}-edu-v1`]);
         await client.query('INSERT INTO variant_files(variant_id,file_id,product_id) VALUES($1,$2,$3)', [variantId, fileId, id]);
       }
       await client.query(`UPDATE products SET cover_file_id=$1,demo_file_id=$2,publication_status='published' WHERE id=$3`, [coverId, demoId, id]);
