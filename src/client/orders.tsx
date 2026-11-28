@@ -10,8 +10,8 @@ const labels: Record<VariantKind, string> = {
   mp3: 'MP3 лизинг', wav: 'WAV лизинг', trackout: 'Trackout', exclusive: 'Exclusive', drumkit: 'Драмкит',
 };
 
-async function request<T>(suffix: string, body?: object) {
-  const response = await fetch('/api/orders' + suffix, body ? {
+async function request<T>(suffix: string, body?: object, base = '/api/orders') {
+  const response = await fetch(base + suffix, body ? {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Beatstore-Request': '1' },
     body: JSON.stringify(body),
@@ -19,6 +19,63 @@ async function request<T>(suffix: string, body?: object) {
   const payload = await response.json();
   if (!response.ok) throw new Error(payload.error || 'Не удалось получить заказ.');
   return payload as T;
+}
+
+type Delivery = { license: { number: string | null; status: 'preparing' | 'ready' | 'error' }; files: { id: string; name: string }[] };
+function Downloads({ id }: { id: string }) {
+  const base = '/api/fulfillment';
+  const [details, setDetails] = useState<Delivery>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [attempt, refresh] = useState(0);
+  useEffect(() => {
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const load = async () => {
+      try {
+        const result = await request<Delivery>(`/orders/${id}`, undefined, base);
+        if (!active) return;
+        setDetails(result);
+        setError('');
+        if (result.license.status === 'preparing') timer = setTimeout(load, 5000);
+      } catch (failure) {
+        if (active) setError(failure instanceof Error ? failure.message : 'Не удалось загрузить комплект.');
+      }
+    };
+    void load();
+    return () => { active = false; clearTimeout(timer); };
+  }, [id, attempt]);
+
+  async function download(fileId: string | null) {
+    setError('');
+    try {
+      const grant = await request<{ url: string }>(`/orders/${id}/grants`, { fileId }, base);
+      window.location.assign(grant.url);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Файл недоступен.');
+    }
+  }
+
+  async function retry() {
+    setBusy(true);
+    setError('');
+    try {
+      await request(`/orders/${id}/license`, {}, base);
+      refresh(n => n + 1);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Не удалось сформировать лицензию.');
+    } finally { setBusy(false); }
+  }
+
+  return <div className="order-downloads">
+    {error && <p className="account-feedback error" role="alert">{error}</p>}
+    {!details ? <button className="account-signout" onClick={() => refresh(n => n + 1)}>Проверить готовность файлов</button> : <>
+      {details.files.map(file => <button className="account-signout" key={file.id} onClick={() => void download(file.id)}>Скачать {file.name}</button>)}
+      {details.license.status === 'ready' && <button className="account-signout" onClick={() => void download(null)}>Скачать PDF-лицензию</button>}
+      {details.license.status === 'preparing' && <p>PDF-лицензия готовится.</p>}
+      {details.license.status === 'error' && <button className="account-signout" disabled={busy} onClick={() => void retry()}>Повторить формирование PDF</button>}
+    </>}
+  </div>;
 }
 
 export function OrderButton({ product, variant, account }: { product: Product; variant: Variant; account: Account }) {
@@ -89,6 +146,7 @@ function OrderRow({ order, enabled, returned }: { order: Order; enabled: boolean
       <button className="button" disabled={busy} onClick={() => void update('payment')}>Продолжить оплату</button>
       <button className="account-signout" disabled={busy} autoFocus={returned} onClick={() => void update('refresh')}>Проверить статус</button>
     </div>}
+    {status === 'paid' && <Downloads id={order.id} />}
   </li>;
 }
 

@@ -64,6 +64,8 @@
   .order-buttons { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 8px; }
   .order-buttons .account-signout { margin-top: 0; }
   .order-action { margin-top: 10px; }
+  .order-downloads { display: grid; justify-items: start; }
+  .order-downloads button { margin-top: 0; overflow-wrap: anywhere; text-align: left; }
 }
 
 @layer responsive {

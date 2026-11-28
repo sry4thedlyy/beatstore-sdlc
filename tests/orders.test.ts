@@ -16,6 +16,8 @@ import { isolatedDatabase } from './helpers/database.js';
 import type { VariantKind } from '../src/shared/catalog.js';
 import { Checkout, CheckoutError } from '../src/server/payments/checkout.js';
 import { YooKassa, type Payment } from '../src/server/payments/yookassa.js';
+import { Fulfillment } from '../src/server/fulfillment/store.js';
+import { tokenHash } from '../src/server/accounts/store.js';
 
 let db: Awaited<ReturnType<typeof isolatedDatabase>>;
 let storage: string;
@@ -174,4 +176,59 @@ test('YooKassa sends the stored key, rejects live replies and accepts only HTTPS
   live = true;
   await assert.rejects(provider.create(attempt));
   assert.throws(() => new YooKassa('123456', 'live_fixture'));
+});
+
+test('all five confirmed variants yield their exact file and a PDF, with owner-only expiring access', async () => {
+  await db.pool.query("UPDATE orders SET status='canceled' WHERE status='pending'");
+  const payments = new Map<string, Payment>();
+  const checkout = new Checkout(db.pool, {
+    create: async ({ id, price }) => {
+      const p: Payment = { id: randomUUID(), orderId: id, status: 'pending', paid: false, amount: price, currency: 'RUB' };
+      payments.set(p.id, p);
+      return p;
+    },
+    get: async id => payments.get(id)!,
+    cancel: async id => ({ ...payments.get(id)!, status: 'canceled' }),
+  }, new URL('http://127.0.0.1:3000'));
+  const delivery = new Fulfillment(db.pool, storage);
+  const failing = new Fulfillment(db.pool, storage, async () => { throw new Error('fixture write error'); });
+  const cases = [
+    ['night-drive', 'mp3', '.mp3'], ['night-drive', 'wav', '.wav'],
+    ['night-drive', 'trackout', '-trackout.zip'], ['night-drive', 'exclusive', '-project.zip'],
+    ['neon-drums', 'drumkit', '.zip'],
+  ] as const;
+  let priorId: string | undefined;
+  for (const [slug, kind, suffix] of cases) {
+    const order = await placeOrder(db.pool, buyer, await selection(slug, kind));
+    await checkout.begin(order.id, buyer);
+    assert.equal(await delivery.details(order.id, buyer), undefined);
+    const payment = [...payments.values()].find(p => p.orderId === order.id)!;
+    payment.status = 'succeeded';
+    payment.paid = true;
+    await checkout.acceptNotification(payment.id);
+    const details = await delivery.details(order.id, buyer);
+    assert.equal(details?.files.length, 1);
+    const file = details.files[0];
+    assert(file && file.name.endsWith(suffix));
+    assert.equal(await delivery.details(order.id, other), undefined);
+    if (kind === 'mp3') {
+      priorId = order.id;
+      const broken = await failing.prepare(order.id);
+      assert.equal(broken?.status, 'error');
+      assert.equal((await delivery.prepare(order.id))?.number, broken.number);
+    }
+    const [left, right] = await Promise.all([delivery.prepare(order.id), delivery.prepare(order.id)]);
+    assert.equal(left?.status, 'ready');
+    assert.deepEqual(left, right);
+    const fileToken = await delivery.grant(order.id, buyer, file.id);
+    const pdfToken = await delivery.grant(order.id, buyer, null);
+    assert(fileToken && pdfToken);
+    assert.equal(await delivery.resolveGrant(fileToken, other), undefined);
+    assert.equal((await delivery.resolveGrant(fileToken, buyer))?.name, file.name);
+    assert.equal((await delivery.resolveGrant(pdfToken, buyer))?.mediaType, 'application/pdf');
+    await db.pool.query("UPDATE download_grants SET expires_at=now()-interval '1 second' WHERE token_hash=$1", [tokenHash(pdfToken)]);
+    assert.equal(await delivery.resolveGrant(pdfToken, buyer), undefined);
+  }
+  assert.equal(await getProduct(db.pool, 'night-drive'), undefined);
+  assert.equal((await delivery.details(priorId!, buyer))?.license.status, 'ready');
 });

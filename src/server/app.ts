@@ -10,6 +10,7 @@ import { accountRoutes } from './accounts/routes.js';
 import { orderRoutes } from './orders/routes.js';
 import { Checkout } from './payments/checkout.js';
 import { notifications } from './payments/notifications.js';
+import { fulfillmentRoutes } from './fulfillment/routes.js';
 
 export function createApp(
   pool: pg.Pool,
@@ -22,6 +23,7 @@ export function createApp(
   app.use('/api/account', accountRoutes(pool));
   app.use('/api/orders', orderRoutes(pool, checkout));
   app.use('/api/payments/notifications', notifications(checkout, process.env.YOOKASSA_WEBHOOK_TOKEN));
+  app.use('/api/fulfillment', fulfillmentRoutes(pool, storageRoot));
   app.get('/api/health', async (_req, res) => {
     try {
       const result = await pool.query<{ version: string }>('SELECT version() AS version');
