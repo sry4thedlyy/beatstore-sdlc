@@ -6,7 +6,7 @@ import type pg from 'pg';
 
 const tables = [
   'accounts', 'license_templates', 'products', 'product_files', 'purchase_variants', 'variant_files',
-  'orders', 'order_files', 'payment_attempts', 'licenses',
+  'orders', 'order_files', 'payment_attempts', 'licenses', 'demo_seed_state',
 ] as const;
 type Table = typeof tables[number];
 type Row = Record<string, unknown>;

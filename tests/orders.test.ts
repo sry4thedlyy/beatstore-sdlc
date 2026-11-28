@@ -311,6 +311,16 @@ test('admin publication validates slots and deleting a purchased product preserv
   const pdf = await fetch(url + download, { headers: { cookie: buyerCookie } });
   assert.equal(pdf.status, 200);
   assert.equal(Buffer.from(await pdf.arrayBuffer()).toString('ascii', 0, 5), '%PDF-');
+
+  // A separate demo row without any order can be deleted permanently.
+  const removableSlug = 'glacier';
+  const { rows } = await db.pool.query('SELECT id FROM products WHERE slug=$1', [removableSlug]);
+  const glacier = rows[0].id;
+  await db.pool.query('DELETE FROM order_files WHERE product_id=$1', [glacier]);
+  await db.pool.query('DELETE FROM orders WHERE product_id=$1', [glacier]);
+  assert.equal((await (await api('/' + glacier, 'DELETE', {})).json()).result, 'deleted');
+  await seedCatalog(db.pool, storage);
+  assert.equal(await getProduct(db.pool, removableSlug), undefined);
 });
 
 test('backup restores purchases, immutable files and generated licenses into independent storage', async () => {

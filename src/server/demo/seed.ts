@@ -22,6 +22,10 @@ export async function seedCatalog(pool: pg.Pool, storageRoot: string): Promise<v
     for (let index = 0; index < demoProducts.length; index++) {
       const product = demoProducts[index]!;
       const id = stableId(product.slug);
+      const claim = await client.query(
+        'INSERT INTO demo_seed_state (slug) VALUES ($1) ON CONFLICT DO NOTHING RETURNING slug', [product.slug],
+      );
+      if (!claim.rowCount) continue;
       const existing = await client.query('SELECT id FROM products WHERE id=$1 OR slug=$2', [id, product.slug]);
       if (existing.rowCount) continue;
       await client.query(`INSERT INTO products(id,slug,title,title_search,description,type,genre,bpm,musical_key)
