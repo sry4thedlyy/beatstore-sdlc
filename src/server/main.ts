@@ -1,12 +1,12 @@
 import { createApp } from './app.js';
 import { config } from './config.js';
 import { openDatabase } from './infrastructure/database.js';
-import { configuredCheckout } from './payments/config.js';
+import { Checkout } from './payments/checkout.js';
 import { Fulfillment } from './fulfillment/store.js';
 import path from 'node:path';
 
 const db = await openDatabase();
-const checkout = configuredCheckout(db.pool);
+const checkout = new Checkout(db.pool);
 const fulfillment = new Fulfillment(db.pool, path.join(config.dataDir, 'storage'));
 let reconciling: Promise<unknown> | undefined;
 const reconciliation = setInterval(() => {

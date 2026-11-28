@@ -24,7 +24,7 @@ test('product card works by direct URL and shows correct bundles', async ({ page
   await expect(page.getByText('WAV-файл', { exact: true })).toBeVisible();
   await expect(page.getByText('ZIP с WAV-дорожками', { exact: true })).toBeVisible();
   await expect(page.getByText('ZIP проекта', { exact: true })).toBeVisible();
-  await expect(page.locator('.availability')).toContainText('покупки и лицензии появятся позже');
+  await expect(page.locator('.availability')).toContainText('Учебная оплата без списания денег.');
   await page.goto('/products/neon-drums');
   await expect(page.locator('.variant')).toHaveCount(1);
   await expect(page.getByText('ZIP с ударными звуками')).toBeVisible();

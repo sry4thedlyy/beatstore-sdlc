@@ -4,7 +4,15 @@ import type { Product, Variant, VariantKind } from '../shared/catalog';
 import type { Order } from '../shared/orders';
 import { Icon, money } from './ui';
 
-type PaymentResult = { status: Order['status']; confirmationUrl: string | null };
+type PaymentChoice = 'succeeded' | 'declined' | 'canceled';
+type PaymentResult = {
+  status: Order['status'];
+  result: PaymentChoice | 'expired' | 'pending' | null;
+  confirmationUrl: string | null;
+};
+type PaymentDetails = Pick<PaymentResult, 'status' | 'result'> & {
+  id: string; title: string; kind: VariantKind; price: string; expired: boolean;
+};
 const statuses = { pending: 'Ожидает оплаты', paid: 'Оплачен', canceled: 'Отменён' };
 const labels: Record<VariantKind, string> = {
   mp3: 'MP3 лизинг', wav: 'WAV лизинг', trackout: 'Trackout', exclusive: 'Exclusive', drumkit: 'Драмкит',
@@ -19,6 +27,65 @@ async function request<T>(suffix: string, body?: object, base = '/api/orders') {
   const payload = await response.json();
   if (!response.ok) throw new Error(payload.error || 'Не удалось получить заказ.');
   return payload as T;
+}
+
+const outcome = {
+  succeeded: 'Учебная оплата подтверждена.',
+  declined: 'Учебный платёж отклонён.',
+  canceled: 'Учебный платёж отменён.',
+  expired: 'Время оплаты истекло.',
+};
+
+export function CheckoutScreen({ id }: { id: string }) {
+  const [details, setDetails] = useState<PaymentDetails>();
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const history = '/profile?order=' + id;
+  useEffect(() => {
+    document.title = 'Учебная оплата — Beatstore';
+    let active = true;
+    request<PaymentDetails>(`/${id}/payment`)
+      .then(data => { if (active) setDetails(data); })
+      .catch(failure => { if (active) setError(failure instanceof Error ? failure.message : 'Не удалось открыть платёж.'); });
+    return () => { active = false; };
+  }, [id, attempt]);
+
+  async function simulate(choice: PaymentChoice) {
+    setBusy(true);
+    setError('');
+    try {
+      const payment = await request<PaymentResult>(`/${id}/simulate`, { choice });
+      setDetails(previous => previous && { ...previous, status: payment.status, result: payment.result });
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Не удалось проверить результат.');
+    } finally { setBusy(false); }
+  }
+
+  const available = details?.status === 'pending' && details.result === 'pending' && !details.expired;
+  const result = details?.result;
+  return <main className="shell account-page">
+    <section className="account-panel" aria-labelledby="checkout-title">
+      <h1 id="checkout-title">Учебная оплата</h1>
+      <p className="account-hint">Симуляция платежа. Деньги не списываются, данные карты не нужны.</p>
+      {error && <p className="account-feedback error" role="alert">{error}</p>}
+      {!details && !error && <p role="status">Загружаем платёж…</p>}
+      {!details && error && <button className="account-signout" onClick={() => { setError(''); setAttempt(n => n + 1); }}>Повторить</button>}
+      {details && <dl className="account-details">
+        <div><dt>Заказ</dt><dd>{details.title} · {labels[details.kind]}</dd></div>
+        <div><dt>К оплате</dt><dd>{money(details.price)}</dd></div>
+      </dl>}
+      {available && <div className="order-buttons">
+        <button className="button" disabled={busy} onClick={() => void simulate('succeeded')}>Подтвердить тестовый платёж</button>
+        <button className="account-signout" disabled={busy} onClick={() => void simulate('declined')}>Симулировать отказ</button>
+        <button className="account-signout" disabled={busy} onClick={() => void simulate('canceled')}>Отменить платёж</button>
+      </div>}
+      {details && !available && <p className="account-feedback" role="status">
+        {result && result !== 'pending' ? outcome[result] : details.expired ? outcome.expired : statuses[details.status]}
+      </p>}
+      <p className="account-alt"><a href={history}>{available ? 'Вернуться без оплаты' : 'К заказам'}</a></p>
+    </section>
+  </main>;
 }
 
 type Delivery = { license: { number: string | null; status: 'preparing' | 'ready' | 'error' }; files: { id: string; name: string }[] };
@@ -113,7 +180,7 @@ export function OrderButton({ product, variant, account }: { product: Product; v
   </div>;
 }
 
-function OrderRow({ order, enabled, returned }: { order: Order; enabled: boolean; returned: boolean }) {
+function OrderRow({ order, returned }: { order: Order; returned: boolean }) {
   const [status, setStatus] = useState(order.status);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -140,9 +207,9 @@ function OrderRow({ order, enabled, returned }: { order: Order; enabled: boolean
     <h3>{order.productTitle} <span>{labels[order.kind]}</span></h3>
     <p>{money(order.price)} · {new Date(order.createdAt).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' })}</p>
     <p role="status">{statuses[status]}</p>
-    {notice && <p className="account-hint">ЮKassa пока не подтвердила оплату.</p>}
+    {notice && <p className="account-hint">Учебный платёж пока ожидает подтверждения.</p>}
     {error && <p className="account-feedback error" role="alert">{error}</p>}
-    {status === 'pending' && enabled && <div className="order-buttons">
+    {status === 'pending' && <div className="order-buttons">
       <button className="button" disabled={busy} onClick={() => void update('payment')}>Продолжить оплату</button>
       <button className="account-signout" disabled={busy} autoFocus={returned} onClick={() => void update('refresh')}>Проверить статус</button>
     </div>}
@@ -152,15 +219,14 @@ function OrderRow({ order, enabled, returned }: { order: Order; enabled: boolean
 
 export function OrderHistory() {
   const [orders, setOrders] = useState<Order[]>();
-  const [enabled, setEnabled] = useState(false);
   const [error, setError] = useState('');
   const [attempt, retry] = useState(0);
   const returned = new URLSearchParams(location.search).get('order');
   useEffect(() => {
     let active = true;
-    Promise.all([request<{ orders: Order[] }>(''), request<{ testPayment: boolean }>('/availability')])
-      .then(([history, payment]) => {
-        if (active) { setOrders(history.orders); setEnabled(payment.testPayment); setError(''); }
+    request<{ orders: Order[] }>('')
+      .then(history => {
+        if (active) { setOrders(history.orders); setError(''); }
       })
       .catch(() => { if (active) setError('Не удалось загрузить историю покупок.'); });
     return () => { active = false; };
@@ -170,6 +236,6 @@ export function OrderHistory() {
     {error ? <div role="alert"><p>{error}</p><button className="account-signout" onClick={() => retry(n => n + 1)}>Повторить</button></div>
       : !orders ? <p>Загружаем историю…</p>
         : orders.length === 0 ? <p>Заказов пока нет.</p>
-          : <ul>{orders.map(order => <OrderRow key={order.id} order={order} enabled={enabled} returned={returned === order.id} />)}</ul>}
+          : <ul>{orders.map(order => <OrderRow key={order.id} order={order} returned={returned === order.id} />)}</ul>}
   </section>;
 }

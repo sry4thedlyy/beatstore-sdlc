@@ -14,8 +14,7 @@ import { config } from '../src/server/config.js';
 import { seedCatalog } from '../src/server/demo/seed.js';
 import { isolatedDatabase } from './helpers/database.js';
 import type { VariantKind } from '../src/shared/catalog.js';
-import { Checkout, CheckoutError } from '../src/server/payments/checkout.js';
-import { YooKassa, type Payment } from '../src/server/payments/yookassa.js';
+import { Checkout } from '../src/server/payments/checkout.js';
 import { Fulfillment } from '../src/server/fulfillment/store.js';
 import { tokenHash } from '../src/server/accounts/store.js';
 import { createBackup, restoreBackup } from '../src/server/infrastructure/backup.js';
@@ -126,73 +125,45 @@ test('HTTP requires a buyer session and lists only their own orders', async () =
   assert.deepEqual(result.orders.map((order: { id: string }) => order.id), (await buyerOrders(db.pool, buyer)).map(order => order.id));
 });
 
-test('test payment retries preserve the key, and only a matching server result settles the order', async () => {
-  const choice = await selection('tape-dust', 'drumkit');
-  const order = await placeOrder(db.pool, buyer, choice);
-  const providerId = randomUUID();
-  const creates: string[] = [];
-  let simulateTimeout = true;
-  let payment: Payment = {
-    id: providerId, orderId: order.id, status: 'pending', paid: false,
-    amount: order.price, currency: 'RUB', confirmationUrl: 'https://yoomoney.ru/test',
-  };
-  const checkout = new Checkout(db.pool, {
-    create: async ({ id }) => {
-      creates.push(id);
-      if (simulateTimeout) throw new Error('network timeout');
-      return payment;
-    },
-    get: async () => payment,
-    cancel: async () => payment,
-  }, new URL('http://127.0.0.1:3000'));
-  await assert.rejects(checkout.begin(order.id, buyer), CheckoutError);
+test('simulator persists one payment and checks owner, amount and terminal outcome', async () => {
+  const order = await placeOrder(db.pool, buyer, await selection('tape-dust', 'drumkit'));
+  const checkout = new Checkout(db.pool);
+  const [left, right] = await Promise.all([checkout.begin(order.id, buyer), checkout.begin(order.id, buyer)]);
+  assert.equal(left.confirmationUrl, '/checkout/' + order.id);
+  assert.deepEqual(left, right);
+  await assert.rejects(checkout.simulate(order.id, other, 'succeeded'), { status: 404 });
+  assert.equal((await checkout.refresh(order.id, buyer)).status, 'pending');
+  await db.pool.query("UPDATE payment_attempts SET simulated_amount='0.01' WHERE order_id=$1", [order.id]);
+  await assert.rejects(checkout.simulate(order.id, buyer, 'succeeded'), { status: 503 });
   assert.equal((await buyerOrders(db.pool, buyer)).find(row => row.id === order.id)?.status, 'pending');
-  simulateTimeout = false;
-  assert.equal((await checkout.begin(order.id, buyer)).confirmationUrl, payment.confirmationUrl);
-  assert.deepEqual(creates, [order.id, order.id]);
-  await assert.rejects(checkout.refresh(order.id, other), { status: 404 });
-  payment = { ...payment, status: 'succeeded', paid: true, amount: '0.01' };
-  await assert.rejects(checkout.refresh(order.id, buyer), { status: 503 });
-  payment = { ...payment, amount: order.price };
-  assert.equal((await checkout.refresh(order.id, buyer)).status, 'paid');
-  await Promise.all([checkout.acceptNotification(providerId), checkout.acceptNotification(providerId)]);
-  const paid = await db.pool.query("SELECT count(*)::int AS count FROM orders WHERE id=$1 AND status='paid'", [order.id]);
-  assert.equal(paid.rows[0].count, 1);
+  await db.pool.query("UPDATE payment_attempts SET simulated_amount=$2 WHERE order_id=$1", [order.id, order.price]);
+  await checkout.reconcile();
+  const repeated = await checkout.simulate(order.id, buyer, 'declined');
+  assert.equal(repeated.status, 'paid');
+  assert.equal(repeated.result, 'succeeded');
 });
 
-test('YooKassa sends the stored key, rejects live replies and accepts only HTTPS provider redirects', async () => {
-  const id = randomUUID();
-  let live = false;
-  const provider = new YooKassa('123456', 'test_fixture', async (url, request) => {
-    assert.equal(url, 'https://api.yookassa.ru/v3/payments');
-    assert.equal(new Headers(request?.headers).get('idempotence-key'), id);
-    const body = JSON.parse(String(request?.body));
-    assert.deepEqual(body.amount, { value: '1490.00', currency: 'RUB' });
-    assert.equal(body.metadata.order_id, id);
-    return Response.json({
-      id, test: !live, paid: false, status: 'pending', amount: body.amount, metadata: body.metadata,
-      confirmation: { type: 'redirect', confirmation_url: 'https://yoomoney.ru.example.test/' },
-    });
-  });
-  const attempt = { id, price: '1490.00', returnUrl: 'http://127.0.0.1:3000/profile' };
-  assert.equal((await provider.create(attempt)).confirmationUrl, undefined);
-  live = true;
-  await assert.rejects(provider.create(attempt));
-  assert.throws(() => new YooKassa('123456', 'live_fixture'));
+test('decline and cancellation are final; expiration frees an exclusive reservation', async () => {
+  const checkout = new Checkout(db.pool);
+  for (const choice of ['declined', 'canceled'] as const) {
+    const order = await placeOrder(db.pool, buyer, await selection('tape-dust', 'drumkit'));
+    await checkout.begin(order.id, buyer);
+    assert.equal((await checkout.simulate(order.id, buyer, choice)).status, 'canceled');
+    assert.equal((await checkout.simulate(order.id, buyer, 'succeeded')).result, choice);
+  }
+  const choice = await selection('glacier', 'exclusive');
+  await db.pool.query("UPDATE orders SET status='canceled' WHERE product_id=$1 AND status='pending'", [choice.productId]);
+  const order = await placeOrder(db.pool, buyer, choice);
+  await checkout.begin(order.id, buyer);
+  await db.pool.query("UPDATE payment_attempts SET simulated_result='expired',decided_at=now() WHERE order_id=$1", [order.id]);
+  await checkout.reconcile();
+  assert.equal((await checkout.refresh(order.id, buyer)).status, 'canceled');
+  assert.equal((await placeOrder(db.pool, other, { ...choice, requestKey: randomUUID() })).status, 'pending');
 });
 
 test('all five confirmed variants yield their exact file and a PDF, with owner-only expiring access', async () => {
   await db.pool.query("UPDATE orders SET status='canceled' WHERE status='pending'");
-  const payments = new Map<string, Payment>();
-  const checkout = new Checkout(db.pool, {
-    create: async ({ id, price }) => {
-      const p: Payment = { id: randomUUID(), orderId: id, status: 'pending', paid: false, amount: price, currency: 'RUB' };
-      payments.set(p.id, p);
-      return p;
-    },
-    get: async id => payments.get(id)!,
-    cancel: async id => ({ ...payments.get(id)!, status: 'canceled' }),
-  }, new URL('http://127.0.0.1:3000'));
+  const checkout = new Checkout(db.pool);
   const delivery = new Fulfillment(db.pool, storage);
   const failing = new Fulfillment(db.pool, storage, async () => { throw new Error('fixture write error'); });
   const cases = [
@@ -205,10 +176,7 @@ test('all five confirmed variants yield their exact file and a PDF, with owner-o
     const order = await placeOrder(db.pool, buyer, await selection(slug, kind));
     await checkout.begin(order.id, buyer);
     assert.equal(await delivery.details(order.id, buyer), undefined);
-    const payment = [...payments.values()].find(p => p.orderId === order.id)!;
-    payment.status = 'succeeded';
-    payment.paid = true;
-    await checkout.acceptNotification(payment.id);
+    assert.equal((await checkout.simulate(order.id, buyer, 'succeeded')).status, 'paid');
     const details = await delivery.details(order.id, buyer);
     assert.equal(details?.files.length, 1);
     const file = details.files[0];
@@ -296,11 +264,9 @@ test('admin publication validates slots and deleting a purchased product preserv
   assert.equal((await removed.json()).result, 'archived');
   assert.equal(await getProduct(db.pool, 'neon-drums'), undefined);
   assert.deepEqual(await delivery.details(paid.id, buyer), old);
-  const pendingProvider: Payment = { id: randomUUID(), orderId: delayed.id, amount: delayed.price, currency: 'RUB', paid: true, status: 'succeeded' };
-  const checkout = new Checkout(db.pool, {
-    create: async () => pendingProvider, get: async () => pendingProvider, cancel: async () => pendingProvider,
-  }, new URL(url));
-  assert.equal((await checkout.begin(delayed.id, other)).status, 'paid');
+  const checkout = new Checkout(db.pool);
+  await checkout.begin(delayed.id, other);
+  assert.equal((await checkout.simulate(delayed.id, other, 'succeeded')).status, 'paid');
   assert.equal((await delivery.details(delayed.id, other))?.files[0]?.id, old.files[0]?.id);
   const grant = await fetch(url + `/api/fulfillment/orders/${paid.id}/grants`, {
     method: 'POST', headers: { ...jsonHeaders, cookie: buyerCookie }, body: JSON.stringify({ fileId: null }),
@@ -317,6 +283,7 @@ test('admin publication validates slots and deleting a purchased product preserv
   const { rows } = await db.pool.query('SELECT id FROM products WHERE slug=$1', [removableSlug]);
   const glacier = rows[0].id;
   await db.pool.query('DELETE FROM order_files WHERE product_id=$1', [glacier]);
+  await db.pool.query('DELETE FROM payment_attempts WHERE order_id IN (SELECT id FROM orders WHERE product_id=$1)', [glacier]);
   await db.pool.query('DELETE FROM orders WHERE product_id=$1', [glacier]);
   assert.equal((await (await api('/' + glacier, 'DELETE', {})).json()).result, 'deleted');
   await seedCatalog(db.pool, storage);

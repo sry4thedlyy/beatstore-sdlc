@@ -9,21 +9,19 @@ import { normalizeSearch } from './catalog/model.js';
 import { accountRoutes } from './accounts/routes.js';
 import { orderRoutes } from './orders/routes.js';
 import { Checkout } from './payments/checkout.js';
-import { notifications } from './payments/notifications.js';
 import { fulfillmentRoutes } from './fulfillment/routes.js';
 import { adminRoutes } from './admin/routes.js';
 
 export function createApp(
   pool: pg.Pool,
   storageRoot = path.join(config.dataDir, 'storage'),
-  checkout = new Checkout(pool, undefined, new URL('http://127.0.0.1:3000')),
+  checkout = new Checkout(pool),
 ) {
   const app = express();
   app.disable('x-powered-by');
   app.use(helmet());
   app.use('/api/account', accountRoutes(pool));
-  app.use('/api/orders', orderRoutes(pool, checkout));
-  app.use('/api/payments/notifications', notifications(checkout, process.env.YOOKASSA_WEBHOOK_TOKEN));
+  app.use('/api/orders', orderRoutes(pool, checkout, storageRoot));
   app.use('/api/fulfillment', fulfillmentRoutes(pool, storageRoot));
   app.use('/api/admin', adminRoutes(pool, storageRoot));
   app.get('/api/health', async (_req, res) => {
@@ -74,7 +72,7 @@ export function createApp(
   const clientRoot = path.resolve('dist/client');
   app.use('/assets', express.static(path.join(clientRoot, 'assets'), { index: false, dotfiles: 'deny', immutable: true, maxAge: '1y' }));
   app.get('/favicon.svg', (_req, res) => { res.sendFile(path.join(clientRoot, 'favicon.svg')); });
-  app.get(['/', '/products/:slug', '/register', '/login', '/profile', '/admin'], (_req, res) => { res.sendFile(path.join(clientRoot, 'index.html')); });
+  app.get(['/', '/products/:slug', '/register', '/login', '/profile', '/admin', '/checkout/:id'], (_req, res) => { res.sendFile(path.join(clientRoot, 'index.html')); });
   const errors: express.ErrorRequestHandler = (_error, _req, res, _next) => {
     if (res.headersSent) { res.destroy(); return; }
     res.status(503).json({ error: 'Сервис временно недоступен. Попробуйте ещё раз.' });

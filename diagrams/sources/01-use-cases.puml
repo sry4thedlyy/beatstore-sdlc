@@ -10,7 +10,6 @@ skinparam ArrowColor #334155
 actor "Посетитель" as Guest
 actor "Покупатель" as Buyer
 actor "Администратор" as Admin
-actor "ЮKassa\nтестовый режим" as Provider
 rectangle Beatstore {
   usecase "Каталог, поиск\nи карточка товара\nFR-01" as Catalog
   usecase "Прослушать демо\nFR-02" as Demo
@@ -18,7 +17,7 @@ rectangle Beatstore {
   usecase "Войти в систему\nFR-03" as Login
   usecase "Профиль, смена\nпароля и выход\nFR-04" as Profile
   usecase "Выбрать вариант\nи оформить заказ\nFR-05, FR-07, FR-08" as Checkout
-  usecase "Оплатить заказ\nFR-10" as Pay
+  usecase "Пройти учебную оплату\nFR-10" as Pay
   usecase "Просмотреть\nсвои заказы\nFR-06" as History
   usecase "Скачать свой комплект\nи готовую лицензию\nFR-06, NFR-03" as Download
   usecase "Управлять каталогом\nи файлами товаров\nFR-09" as Manage
@@ -37,7 +36,6 @@ Buyer -- Pay
 Buyer -- History
 Buyer -- Download
 Admin -- Manage
-Pay -- Provider
-Confirm -- Provider
+Pay ..> Confirm : <<include>>
 License ..> Confirm : <<extend>>\n[успешная оплата, PDF не готов]
 @enduml
