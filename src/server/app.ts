@@ -6,11 +6,13 @@ import { realpath } from 'node:fs/promises';
 import { config } from './config.js';
 import { getProduct, getPublicFile, listProducts } from './catalog/repository.js';
 import { normalizeSearch } from './catalog/model.js';
+import { accountRoutes } from './accounts/routes.js';
 
 export function createApp(pool: pg.Pool, storageRoot = path.join(config.dataDir, 'storage')) {
   const app = express();
   app.disable('x-powered-by');
   app.use(helmet());
+  app.use('/api/account', accountRoutes(pool));
   app.get('/api/health', async (_req, res) => {
     try {
       const result = await pool.query<{ version: string }>('SELECT version() AS version');
@@ -59,7 +61,7 @@ export function createApp(pool: pg.Pool, storageRoot = path.join(config.dataDir,
   const clientRoot = path.resolve('dist/client');
   app.use('/assets', express.static(path.join(clientRoot, 'assets'), { index: false, dotfiles: 'deny', immutable: true, maxAge: '1y' }));
   app.get('/favicon.svg', (_req, res) => { res.sendFile(path.join(clientRoot, 'favicon.svg')); });
-  app.get(['/', '/products/:slug'], (_req, res) => { res.sendFile(path.join(clientRoot, 'index.html')); });
+  app.get(['/', '/products/:slug', '/register', '/login', '/profile'], (_req, res) => { res.sendFile(path.join(clientRoot, 'index.html')); });
   const errors: express.ErrorRequestHandler = (_error, _req, res, _next) => {
     if (res.headersSent) { res.destroy(); return; }
     res.status(503).json({ error: 'Сервис временно недоступен. Попробуйте ещё раз.' });

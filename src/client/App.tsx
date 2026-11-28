@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { CatalogResponse, Product, ProductType } from '../shared/catalog';
 import { AudioProvider, PlayButton, usePlayback } from './audio';
+import { AccountScreen, isAccountPage, useAccount } from './account';
 import { useMotionPreference, useRecordMotion, useReveal } from './motion';
 import { Equalizer, Icon, money, ResourceState, useResource, WaveMark } from './ui';
 
@@ -9,14 +10,20 @@ export function App() { return <AudioProvider><Layout /></AudioProvider>; }
 function Layout() {
   const motion = useMotionPreference();
   const { current } = usePlayback();
+  const session = useAccount();
+  const pathname = window.location.pathname.replace(/\/$/, '') || '/';
+  const accountLink = session.account ? '/profile' : '/login';
   const slug = /^\/products\/([a-z0-9-]+)\/?$/.exec(window.location.pathname)?.[1];
   return <div className={`app ${current ? 'has-player' : ''}`}>
     <header className="site-header shell">
       <a href="/" className="brand" aria-label="Beatstore — главная"><span className="brand-mark"><i /><i /><i /><i /></span>beatstore<span className="brand-dot">®</span></a>
       <nav className="header-nav" aria-label="Основная навигация"><a className="header-link" href="/#catalog">Каталог <span>↗</span></a><a className="header-link" href="/#about">О проекте</a></nav>
-      <button className="motion-toggle" aria-label="Анимации интерфейса" aria-pressed={motion.active} disabled={motion.reduced} title={motion.reduced ? 'Сокращение анимаций включено в системе' : 'Включить или выключить эффекты'} onClick={motion.toggle}><Icon name="motion" size={15} /><span>Эффекты</span><span className="toggle-light" /></button>
+      <div className="account-nav">
+        <a className="account-link" href={accountLink} aria-current={pathname === accountLink ? 'page' : undefined}>{session.account ? 'Профиль' : 'Вход'}</a>
+        <button className="motion-toggle" aria-label="Анимации интерфейса" aria-pressed={motion.active} disabled={motion.reduced} title={motion.reduced ? 'Сокращение анимаций включено в системе' : 'Включить или выключить эффекты'} onClick={motion.toggle}><Icon name="motion" size={15} /><span>Эффекты</span><span className="toggle-light" /></button>
+      </div>
     </header>
-    {slug ? <Detail slug={slug} /> : <Catalog />}
+    {isAccountPage(pathname) ? <AccountScreen page={pathname} session={session} /> : slug ? <Detail slug={slug} /> : <Catalog />}
     <footer className="site-footer shell" id="about"><div className="footer-top"><a href="/" className="brand">beatstore<span className="brand-dot">®</span></a><p>Независимый звук.<br /><span>Для твоих следующих историй.</span></p><a href="/#catalog" className="footer-link">Вернуться к звуку <Icon name="arrow" size={18} /></a></div><div className="footer-bottom"><span><i className="status-dot" /> Учебный проект · Поладов Михаил</span><span>Доступны просмотр и демо. Покупки появятся позже.</span><span className="footer-sign">MADE FOR THE SOUND.</span></div></footer>
   </div>;
 }

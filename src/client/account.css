@@ -1,0 +1,66 @@
+@layer components {
+  .account-nav {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-left: auto;
+  }
+
+  .account-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 36px;
+    padding: 0 12px;
+    color: #f2f0e9;
+    border: 1px solid var(--line);
+    border-radius: 24px;
+    font-size: 12px;
+  }
+
+  .account-link:hover, .account-link[aria-current=page] { border-color: var(--accent); }
+  .account-nav .motion-toggle { margin-left: 0; }
+  .account-page { min-height: 62vh; padding-top: 26px; }
+
+  .account-panel {
+    width: min(100%, 460px);
+    margin: 0 auto 35px;
+    padding: clamp(20px, 5vw, 38px);
+    border: 1px solid var(--line);
+    border-radius: 18px;
+    background: var(--panel);
+  }
+
+  .account-panel h1 { font-size: clamp(34px, 6vw, 45px); letter-spacing: -.05em; margin-bottom: 25px; }
+  .account-panel h2 { font-size: 19px; margin: 24px 0 18px; }
+  .account-form { display: grid; gap: 16px; }
+  .account-form label { display: grid; gap: 8px; font-size: 14px; }
+  .account-form input {
+    width: 100%;
+    min-height: 46px;
+    padding: 10px 12px;
+    background: #131314;
+    color: inherit;
+    border: 1px solid #504745;
+    border-radius: 7px;
+  }
+  .account-hint { font-size: 12px; color: var(--muted); margin-top: -8px; }
+  .account-submit { width: 100%; min-height: 46px; }
+  .account-submit:disabled, .account-signout:disabled { opacity: .65; }
+  .account-feedback { font-size: 14px; line-height: 1.55; padding: 12px; margin-block: 12px; border-radius: 7px; background: #28221e; }
+  .account-feedback.error { color: #ffc1ac; }
+  .account-form .account-feedback { margin: 0; }
+  .account-alt { font-size: 14px; color: var(--muted); margin-top: 22px; line-height: 1.6; }
+  .account-alt a, .account-signout { color: var(--accent); text-decoration: underline; text-underline-offset: 4px; }
+  .account-details { display: grid; gap: 14px; margin: 0; padding: 0 0 20px; border-bottom: 1px solid var(--line); }
+  .account-details dt { font-size: 12px; color: var(--muted); }
+  .account-details dd { margin: 6px 0 0; overflow-wrap: anywhere; }
+  .account-signout { background: transparent; padding: 10px 0; margin-top: 14px; min-height: 42px; }
+}
+
+@layer responsive {
+  @media (max-width: 420px) {
+    .account-nav .motion-toggle { min-width: 34px; min-height: 34px; justify-content: center; padding: 7px; }
+    .account-nav .motion-toggle span { display: none; }
+    .account-link { padding-inline: 8px; font-size: 11px; }
+  }
+}
