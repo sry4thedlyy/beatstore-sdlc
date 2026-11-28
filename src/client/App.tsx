@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { Account } from '../shared/accounts';
 import { OrderButton } from './orders';
+import { AdminScreen } from './admin';
 import type { CatalogResponse, Product, ProductType } from '../shared/catalog';
 import { AudioProvider, PlayButton, usePlayback } from './audio';
 import { AccountScreen, isAccountPage, useAccount } from './account';
@@ -21,11 +22,12 @@ function Layout() {
       <a href="/" className="brand" aria-label="Beatstore — главная"><span className="brand-mark"><i /><i /><i /><i /></span>beatstore<span className="brand-dot">®</span></a>
       <nav className="header-nav" aria-label="Основная навигация"><a className="header-link" href="/#catalog">Каталог <span>↗</span></a><a className="header-link" href="/#about">О проекте</a></nav>
       <div className="account-nav">
+        {session.account?.role === 'admin' && <a className="account-link" href="/admin">Управление</a>}
         <a className="account-link" href={accountLink} aria-current={pathname === accountLink ? 'page' : undefined}>{session.account ? 'Профиль' : 'Вход'}</a>
         <button className="motion-toggle" aria-label="Анимации интерфейса" aria-pressed={motion.active} disabled={motion.reduced} title={motion.reduced ? 'Сокращение анимаций включено в системе' : 'Включить или выключить эффекты'} onClick={motion.toggle}><Icon name="motion" size={15} /><span>Эффекты</span><span className="toggle-light" /></button>
       </div>
     </header>
-    {isAccountPage(pathname) ? <AccountScreen page={pathname} session={session} /> : slug ? <Detail slug={slug} account={session.account} /> : <Catalog />}
+    {pathname === '/admin' ? <AdminScreen /> : isAccountPage(pathname) ? <AccountScreen page={pathname} session={session} /> : slug ? <Detail slug={slug} account={session.account} /> : <Catalog />}
     <footer className="site-footer shell" id="about"><div className="footer-top"><a href="/" className="brand">beatstore<span className="brand-dot">®</span></a><p>Независимый звук.<br /><span>Для твоих следующих историй.</span></p><a href="/#catalog" className="footer-link">Вернуться к звуку <Icon name="arrow" size={18} /></a></div><div className="footer-bottom"><span><i className="status-dot" /> Учебный проект · Поладов Михаил</span><span>Доступны просмотр и демо. Покупки появятся позже.</span><span className="footer-sign">MADE FOR THE SOUND.</span></div></footer>
   </div>;
 }

@@ -34,7 +34,7 @@
   .account-panel h2 { font-size: 19px; margin: 24px 0 18px; }
   .account-form { display: grid; gap: 16px; }
   .account-form label { display: grid; gap: 8px; font-size: 14px; }
-  .account-form input {
+  .account-form input, .account-form select, .account-form textarea {
     width: 100%;
     min-height: 46px;
     padding: 10px 12px;
@@ -66,6 +66,16 @@
   .order-action { margin-top: 10px; }
   .order-downloads { display: grid; justify-items: start; }
   .order-downloads button { margin-top: 0; overflow-wrap: anywhere; text-align: left; }
+  .admin-page h1 { font-size: clamp(28px, 5vw, 46px); margin: 12px 0 24px; }
+  .admin-layout { display: grid; grid-template-columns: minmax(135px, 1fr) minmax(0, 3fr); gap: 20px; }
+  .admin-list { list-style: none; padding: 0; display: grid; gap: 6px; }
+  .admin-list button { background: transparent; max-width: 100%; }
+  .admin-list button[aria-pressed=true] { border-color: var(--accent); }
+  .admin-editor { width: 100%; display: grid; gap: 20px; }
+  .admin-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); gap: 14px; }
+  .admin-variants { display: grid; gap: 12px; }
+  .admin-variants fieldset { min-width: 0; border: 1px solid var(--line); border-radius: 8px; padding: 12px; display: grid; gap: 16px; }
+  .admin-variants legend { color: var(--accent); padding-inline: 5px; font-size: 13px; }
 }
 
 @layer responsive {
@@ -73,5 +83,7 @@
     .account-nav .motion-toggle { min-width: 34px; min-height: 34px; justify-content: center; padding: 7px; }
     .account-nav .motion-toggle span { display: none; }
     .account-link { padding-inline: 8px; font-size: 11px; }
+    .account-nav a[href="/admin"] { display: none; }
   }
+  @media (max-width: 600px) { .admin-layout { grid-template-columns: 1fr; } }
 }

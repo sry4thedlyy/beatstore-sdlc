@@ -171,5 +171,6 @@ function Profile({ session }: { session: ReturnType<typeof useAccount> }) {
     {error && <p className="account-feedback error" role="alert">{error}</p>}
     <button className="account-signout" type="button" disabled={pending} onClick={() => void signOut()}>Выйти</button>
     {session.account.role === 'buyer' && <OrderHistory />}
+    {session.account.role === 'admin' && <p className="account-alt"><a href="/admin">Управление каталогом</a></p>}
   </>;
 }

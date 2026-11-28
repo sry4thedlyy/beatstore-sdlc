@@ -11,7 +11,7 @@ export async function requestAccount(accounts: AccountStore, req: express.Reques
   return token ? accounts.session(token) : undefined;
 }
 
-export const sameOriginJson: express.RequestHandler = (req, res, next) => {
+export const sameOriginRequest: express.RequestHandler = (req, res, next) => {
   res.set('Cache-Control', 'no-store');
   if (req.method === 'GET' || req.method === 'HEAD') {
     next();
@@ -23,9 +23,15 @@ export const sameOriginJson: express.RequestHandler = (req, res, next) => {
     res.status(403).json({ error: 'Запрос отклонён. Откройте Beatstore и повторите действие.' });
     return;
   }
-  if (!req.is('application/json')) {
-    res.status(415).json({ error: 'Ожидается запрос в формате JSON.' });
-    return;
-  }
   next();
+};
+
+export const sameOriginJson: express.RequestHandler = (req, res, next) => {
+  sameOriginRequest(req, res, () => {
+    if (req.method !== 'GET' && req.method !== 'HEAD' && !req.is('application/json')) {
+      res.status(415).json({ error: 'Ожидается запрос в формате JSON.' });
+      return;
+    }
+    next();
+  });
 };

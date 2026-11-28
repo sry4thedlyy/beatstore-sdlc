@@ -17,6 +17,8 @@
     "test": "tsx --test --test-concurrency=1 tests/*.test.ts",
     "db:seed": "tsx scripts/seed.ts",
     "account:create-admin": "tsx scripts/create-admin.ts",
+    "backup:create": "tsx scripts/backup-create.ts",
+    "backup:restore": "tsx scripts/backup-restore.ts",
     "setup": "npm run db:migrate && npm run db:seed && npm run build",
     "demo": "npm run setup && npm start",
     "test:e2e": "playwright test",

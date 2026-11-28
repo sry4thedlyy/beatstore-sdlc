@@ -18,6 +18,7 @@ import { Checkout, CheckoutError } from '../src/server/payments/checkout.js';
 import { YooKassa, type Payment } from '../src/server/payments/yookassa.js';
 import { Fulfillment } from '../src/server/fulfillment/store.js';
 import { tokenHash } from '../src/server/accounts/store.js';
+import { createBackup, restoreBackup } from '../src/server/infrastructure/backup.js';
 
 let db: Awaited<ReturnType<typeof isolatedDatabase>>;
 let storage: string;
@@ -26,6 +27,7 @@ let buyer: string;
 let other: string;
 const email = 'buyer@example.test';
 const password = 'Тестовый пароль Beatstore';
+const adminEmail = 'operator@example.test';
 
 before(async () => {
   db = await isolatedDatabase();
@@ -36,6 +38,7 @@ before(async () => {
   const hash = await hashPassword(password);
   buyer = (await accounts.create('Первый покупатель', email, hash, 'buyer'))!.id;
   other = (await accounts.create('Другой покупатель', 'other@example.test', hash, 'buyer'))!.id;
+  await accounts.create('Оператор', adminEmail, hash, 'admin');
 });
 
 after(async () => {
@@ -231,4 +234,104 @@ test('all five confirmed variants yield their exact file and a PDF, with owner-o
   }
   assert.equal(await getProduct(db.pool, 'night-drive'), undefined);
   assert.equal((await delivery.details(priorId!, buyer))?.license.status, 'ready');
+});
+
+test('admin publication validates slots and deleting a purchased product preserves paid delivery', async () => {
+  const address = server.address();
+  assert(address && typeof address !== 'string');
+  const url = `http://127.0.0.1:${address.port}`;
+  const jsonHeaders = { 'Content-Type': 'application/json', 'X-Beatstore-Request': '1' };
+  async function cookieFor(loginEmail: string) {
+    const login = await fetch(url + '/api/account/login', {
+      method: 'POST', headers: jsonHeaders, body: JSON.stringify({ email: loginEmail, password }),
+    });
+    assert.equal(login.status, 200);
+    return login.headers.get('set-cookie')!.split(';')[0]!;
+  }
+  const buyerCookie = await cookieFor(email);
+  assert.equal((await fetch(url + '/api/admin/products', { headers: { cookie: buyerCookie } })).status, 403);
+  const cookie = await cookieFor(adminEmail);
+  const api = (suffix: string, method: string, body: object) => fetch(url + '/api/admin/products' + suffix, {
+    method, headers: { ...jsonHeaders, cookie }, body: JSON.stringify(body),
+  });
+  const created = await api('', 'POST', { slug: 'test-kit', type: 'drumkit', title: 'Набор для проверки', description: 'Учебный набор' });
+  assert.equal(created.status, 201);
+  const { id } = await created.json();
+  assert.equal((await api(`/${id}/publication`, 'POST', { publish: true })).status, 409);
+  assert.equal((await api(`/${id}/prices/drumkit`, 'POST', { price: '1200.00' })).status, 204);
+  const assets = await db.pool.query<{ purpose: string; storage_key: string }>(`
+    SELECT f.purpose,f.storage_key FROM product_files f JOIN products p ON p.id=f.product_id WHERE p.slug='neon-drums'`);
+  const { readFile } = await import('node:fs/promises');
+  const upload = (slot: string, body: Buffer<ArrayBufferLike>) => fetch(url + `/api/admin/products/${id}/files/${slot}`, {
+    method: 'PUT', headers: { 'Content-Type': 'application/octet-stream', 'X-Beatstore-Request': '1', cookie }, body: Uint8Array.from(body),
+  });
+  assert.equal((await upload('cover', Buffer.from('invalid'))).status, 400);
+  for (const asset of assets.rows) {
+    const result = await upload(asset.purpose === 'primary' ? 'drumkit' : asset.purpose, await readFile(path.join(storage, asset.storage_key)));
+    assert.equal(result.status, 204);
+  }
+  assert.equal((await api(`/${id}/publication`, 'POST', { publish: true })).status, 204);
+  assert(await getProduct(db.pool, 'test-kit'));
+  assert.equal((await api(`/${id}`, 'DELETE', {})).status, 200);
+  assert.equal(await getProduct(db.pool, 'test-kit'), undefined);
+
+  const paid = (await buyerOrders(db.pool, buyer)).find(order => order.productTitle === 'Neon Drums' && order.status === 'paid')!;
+  const purchased = await getProduct(db.pool, 'neon-drums');
+  assert(purchased);
+  const delivery = new Fulfillment(db.pool, storage);
+  const old = await delivery.details(paid.id, buyer);
+  assert(old);
+  const delayed = await placeOrder(db.pool, other, await selection('neon-drums', 'drumkit'));
+  const sourceFile = assets.rows.find(asset => asset.purpose === 'primary')!;
+  const replaced = await fetch(url + `/api/admin/products/${purchased.id}/files/drumkit`, {
+    method: 'PUT', headers: { 'Content-Type': 'application/octet-stream', 'X-Beatstore-Request': '1', cookie },
+    body: Uint8Array.from(await readFile(path.join(storage, sourceFile.storage_key))),
+  });
+  assert.equal(replaced.status, 204);
+  const currentFile = await db.pool.query('SELECT file_id FROM variant_files WHERE product_id=$1', [purchased.id]);
+  assert.notEqual(currentFile.rows[0].file_id, old.files[0]?.id);
+  assert.equal((await api(`/${purchased.id}/prices/drumkit`, 'POST', { price: '800.00' })).status, 204);
+  assert.equal((await getProduct(db.pool, 'neon-drums'))?.variants[0]?.price, '800.00');
+  const removed = await api(`/${purchased.id}`, 'DELETE', {});
+  assert.equal((await removed.json()).result, 'archived');
+  assert.equal(await getProduct(db.pool, 'neon-drums'), undefined);
+  assert.deepEqual(await delivery.details(paid.id, buyer), old);
+  const pendingProvider: Payment = { id: randomUUID(), orderId: delayed.id, amount: delayed.price, currency: 'RUB', paid: true, status: 'succeeded' };
+  const checkout = new Checkout(db.pool, {
+    create: async () => pendingProvider, get: async () => pendingProvider, cancel: async () => pendingProvider,
+  }, new URL(url));
+  assert.equal((await checkout.begin(delayed.id, other)).status, 'paid');
+  assert.equal((await delivery.details(delayed.id, other))?.files[0]?.id, old.files[0]?.id);
+  const grant = await fetch(url + `/api/fulfillment/orders/${paid.id}/grants`, {
+    method: 'POST', headers: { ...jsonHeaders, cookie: buyerCookie }, body: JSON.stringify({ fileId: null }),
+  });
+  assert.equal(grant.status, 200);
+  const download = (await grant.json()).url as string;
+  assert.equal((await fetch(url + download)).status, 401);
+  const pdf = await fetch(url + download, { headers: { cookie: buyerCookie } });
+  assert.equal(pdf.status, 200);
+  assert.equal(Buffer.from(await pdf.arrayBuffer()).toString('ascii', 0, 5), '%PDF-');
+});
+
+test('backup restores purchases, immutable files and generated licenses into independent storage', async () => {
+  const copy = path.join(storage, 'backup');
+  const backup = await createBackup(db.pool, storage, copy);
+  assert(backup.orders >= 5 && backup.licenses >= 5);
+  const recovered = await isolatedDatabase();
+  try {
+    const restoredStorage = path.join(storage, 'recovered');
+    assert.deepEqual(await restoreBackup(recovered.pool, copy, restoredStorage), backup);
+    const paid = (await buyerOrders(db.pool, buyer)).find(order => order.status === 'paid')!;
+    const delivery = new Fulfillment(recovered.pool, restoredStorage);
+    const original = new Fulfillment(db.pool, storage);
+    assert.deepEqual(await delivery.details(paid.id, buyer), await original.details(paid.id, buyer));
+    const grant = await delivery.grant(paid.id, buyer, null);
+    assert(grant);
+    const file = await delivery.resolveGrant(grant, buyer);
+    assert(file);
+    const { readFile } = await import('node:fs/promises');
+    const pdf = await readFile(path.join(restoredStorage, file.key));
+    assert.equal(pdf.toString('ascii', 0, 5), '%PDF-');
+    assert.equal((await recovered.pool.query('SELECT count(*)::int AS count FROM account_sessions')).rows[0].count, 0);
+  } finally { await recovered.close(); }
 });
